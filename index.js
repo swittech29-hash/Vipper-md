@@ -469,8 +469,21 @@ async function startSession(id) {
         // Ignore command spam, so the bot can't be pushed into a reply flood
         if (!commandGate({ sessionId: id, chat: from, sender, isOwner })) continue;
 
+        // Channel tag: gives replies the "View channel" button
+        const channelTag = process.env.CHANNEL_JID
+          ? {
+              forwardingScore: 999,
+              isForwarded: true,
+              forwardedNewsletterMessageInfo: {
+                newsletterJid: process.env.CHANNEL_JID,
+                newsletterName: process.env.CHANNEL_NAME || 'Channel',
+                serverMessageId: -1,
+              },
+            }
+          : undefined;
+
         const reply = (text, extra = {}) =>
-          s.sendMessage(from, { text, ...extra }, { quoted: msg });
+          s.sendMessage(from, { text, contextInfo: channelTag, ...extra }, { quoted: msg });
 
         if (cmd.owner && !isOwner) {
           await reply('❌ Only the owner can use this command.');
