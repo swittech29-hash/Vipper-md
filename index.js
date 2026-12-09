@@ -19,6 +19,7 @@ import { page as renderPage, notice, homeBody, pairBody, qrBody, restoreBody, co
 import { credsToCode, decodeCode, seedCreds } from './lib/restore.js';
 import { loginPage, dashboardPage } from './lib/admin.js';
 import { protectSocket, commandGate } from './lib/antiban.js';
+import { paymentsOn, PAY_URL, checkPayment, prowlpayWebhook } from './lib/payments.js';
 
 // Works with both Baileys 6.x (CommonJS) and 7.x (ESM)
 const baileys =
@@ -613,6 +614,11 @@ if (musicFile) {
 const PAIR_KEY = process.env.PAIR_KEY || '123'; // shown on the pairing page, so treat it as public
 let pairBusy = false;
 
+// Payments: shows the "Payment code" box and Pay button on the website, and receives
+// ProwlPay's payment.success notifications (needs the raw body to check the signature).
+configurePortal({ payUrl: paymentsOn() ? PAY_URL : '' });
+app.post('/webhooks/prowlpay', express.raw({ type: '*/*', limit: '100kb' }), prowlpayWebhook);
+
 // Very small brute-force guard: 5 wrong keys per IP per 15 minutes
 const fails = new Map();
 function tooManyFails(ip) {
@@ -635,7 +641,7 @@ app.get('/', (req, res) => {
 
 // Checks shared by "Get Pair Code" and "Scan QR Code".
 // Returns the number, or null after sending an error page.
-function checkRequest(req, res) {
+async function checkRequest(req, res) {
   const ip = req.ip;
 
   if (tooManyFails(ip)) {
@@ -657,6 +663,17 @@ function checkRequest(req, res) {
   if (pairBusy) {
     res.status(429).send(page(notice('Another request is in progress. Wait a few seconds.')));
     return null;
+  }
+
+  // Payment: the M-Pesa code must be a real, unused payment of enough money.
+  // A number that already used a code can link again without paying twice.
+  if (paymentsOn()) {
+    const r = await checkPayment(number, req.body.code);
+    if (!r.ok) {
+      if (r.fail) recordFail(ip);
+      res.status(402).send(page(notice(r.message)));
+      return null;
+    }
   }
 
   return number;
@@ -701,7 +718,7 @@ async function beginLink(res, number, viaQr) {
 }
 
 app.post('/pair', express.urlencoded({ extended: false }), async (req, res) => {
-  const number = checkRequest(req, res);
+  const number = await checkRequest(req, res);
   if (!number) return;
 
   pairBusy = true;
@@ -724,7 +741,7 @@ app.post('/pair', express.urlencoded({ extended: false }), async (req, res) => {
 });
 
 app.post('/qr', express.urlencoded({ extended: false }), async (req, res) => {
-  const number = checkRequest(req, res);
+  const number = await checkRequest(req, res);
   if (!number) return;
 
   pairBusy = true;
