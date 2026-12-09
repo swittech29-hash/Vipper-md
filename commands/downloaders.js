@@ -47,6 +47,28 @@ function findUrlLoose(args, msg) {
   return null;
 }
 
+// "video", "audio" or "photo" typed anywhere in the command picks what to download
+const CHOICE_WORDS = {
+  photo: /^(photo|photos|image|images|pic|pics|picture|pictures|img|jpg)$/i,
+  video: /^(video|videos|vid|mp4)$/i,
+  audio: /^(audio|music|song|sound|mp3)$/i,
+};
+const KIND_OF = { photo: 'image', video: 'video', audio: 'audio' }; // how files and engine items name each choice
+
+function takeChoice(args) {
+  let choice = 'auto';
+  const rest = args.filter((a) => {
+    for (const [name, re] of Object.entries(CHOICE_WORDS)) {
+      if (re.test(a)) {
+        choice = name;
+        return false;
+      }
+    }
+    return true;
+  });
+  return { choice, args: rest };
+}
+
 const safeName = (s) => String(s).replace(/[^\w\- ]+/g, '').trim().slice(0, 60) || 'download';
 
 // ---------- Safety: the bot must never open private / internal addresses ----------
@@ -223,7 +245,7 @@ async function deliverFile({ sock, from, msg }, f) {
 }
 
 // Last resort for ordinary web pages: the video, sound or picture the page itself advertises
-async function scrapeMedia(pageUrl) {
+async function scrapeMedia(pageUrl, choice = 'auto') {
   const { res, url: finalUrl } = await safeGet(pageUrl, 'text/html,application/xhtml+xml,*/*');
   const type = (res.headers.get('content-type') || '').toLowerCase();
   if (!res.ok || !/html/.test(type)) {
@@ -240,11 +262,13 @@ async function scrapeMedia(pageUrl) {
     if (key && val) found[key] = val.replace(/&amp;/g, '&').replace(/&quot;/g, '"').replace(/&#0?39;/g, "'");
   }
 
-  const candidates = [
+  const groups = [
     ['og:video:secure_url', 'og:video:url', 'og:video', 'twitter:player:stream'],
     ['og:audio:secure_url', 'og:audio:url', 'og:audio'],
     ['og:image:secure_url', 'og:image', 'twitter:image'],
-  ].flatMap((keys) => keys.map((k) => found[k]).filter(Boolean));
+  ];
+  const pick = choice === 'video' ? [0] : choice === 'audio' ? [1] : choice === 'photo' ? [2] : [0, 1, 2];
+  const candidates = pick.flatMap((i) => groups[i]).map((k) => found[k]).filter(Boolean);
 
   for (const c of [...new Set(candidates)]) {
     try {
@@ -323,50 +347,84 @@ async function handle(ctx, target, mode, icon, fallback, opts = {}) {
   }
 }
 
+// The picture YouTube shows for a video
+function youtubeId(u) {
+  return String(u).match(/(?:youtu\.be\/|[?&]v=|\/shorts\/|\/embed\/|\/live\/)([\w-]{11})/)?.[1] || null;
+}
+
+async function youtubeThumbnail(url) {
+  const id = youtubeId(url);
+  if (!id) return null;
+  for (const name of ['maxresdefault', 'hqdefault']) {
+    try {
+      const file = await fetchDirect(`https://i.ytimg.com/vi/${id}/${name}.jpg`);
+      if (file?.kind === 'image') return { ...file, caption: '🖼️ Thumbnail' };
+    } catch {
+      /* try the next size */
+    }
+  }
+  return null;
+}
+
 /**
- * Downloads whatever a link holds, trying in this order:
+ * Downloads what a link holds. choice: 'video' | 'audio' | 'photo' | 'auto' (whatever the link has).
+ * Order of attempts:
  *  1. the link is itself a picture / video / sound / file  -> sent as is
- *  2. the download engine, for video and pictures (TikTok, Instagram, X, Facebook, Pinterest, ...)
- *  3. the download engine again, for sound only pages
- *  4. the video / sound / picture the web page advertises
+ *  2. the download engine (video and pictures; sound only when audio is chosen)
+ *  3. the video / picture the web page itself advertises
  */
-async function smartDownload(ctx, url, icon = '📥') {
-  await ctx.reply(`⏳ ${icon} Downloading... this can take a minute.`);
+async function smartDownload(ctx, url, icon = '📥', choice = 'auto') {
+  const kind = KIND_OF[choice]; // undefined when choice is "auto"
+  if (choice !== 'audio') await ctx.reply(`⏳ ${icon} Downloading... this can take a minute.`);
 
   // 1. Direct file
   try {
     const file = await fetchDirect(url);
-    if (file) return await deliverFile(ctx, file);
+    if (file && (!kind || file.kind === kind)) return await deliverFile(ctx, file);
   } catch (err) {
     if (err.user) return ctx.reply(`❌ ${err.message}`);
     console.error('[download] direct fetch failed:', err.message);
   }
 
-  // 2 + 3. Download engine
+  // Audio: same route as !ytmp3 (includes the YouTube backup and SoundCloud search)
+  if (choice === 'audio') {
+    return handle(ctx, url, 'audio', '🎵', isYouTube(url) ? () => youtubeTitle(url) : null, {
+      youtube: isYouTube(url) ? url : null,
+    });
+  }
+
+  // Photo from a YouTube link = its thumbnail
+  if (choice === 'photo' && isYouTube(url)) {
+    const thumb = await youtubeThumbnail(url);
+    if (thumb) return deliverFile(ctx, thumb);
+  }
+
+  // 2. Download engine: send only the kind that was asked for
   let delivered = 0;
   const onItem = async (item) => {
+    if (kind && item.type !== kind) return;
     await deliver(ctx, item);
     delivered++;
   };
   let firstErr = null;
-  for (const mode of ['video', 'audio']) {
+  for (const mode of choice === 'auto' ? ['video', 'audio'] : ['video']) {
     try {
       await withDownload(url, mode, onItem);
-      return;
+      if (delivered > 0) return;
     } catch (err) {
       if (delivered > 0) {
         console.error('Download error after sending:', err);
         return ctx.reply('⚠️ I sent what I could, but part of that link failed to download.');
       }
       firstErr ??= err;
-      if (mode === 'video' && err.blocked && isYouTube(url) && (await tryBackup(ctx, url, 'video'))) return;
+      if (mode === 'video' && err.blocked && isYouTube(url) && choice !== 'photo' && (await tryBackup(ctx, url, 'video'))) return;
     }
   }
 
-  // 4. Whatever the page itself advertises (skipped for YouTube: that would only be a thumbnail)
+  // 3. Whatever the page itself advertises (skipped for YouTube: that would only be a thumbnail)
   if (!isYouTube(url)) {
     try {
-      const file = await scrapeMedia(url);
+      const file = await scrapeMedia(url, choice);
       if (file) return await deliverFile(ctx, file);
     } catch (err) {
       if (err.user) return ctx.reply(`❌ ${err.message}`);
@@ -374,9 +432,13 @@ async function smartDownload(ctx, url, icon = '📥') {
     }
   }
 
-  if (!firstErr?.user) console.error('Download error:', firstErr);
+  if (firstErr && !firstErr.user) console.error('Download error:', firstErr);
   const extra = firstErr?.blocked && isYouTube(url) ? '\nYouTube is blocking this server right now. Songs via !play still work.' : '';
-  await ctx.reply(`❌ ${firstErr?.user ? firstErr.message : 'I could not find any media to download from that link.'}${extra}`);
+  const none =
+    choice === 'auto'
+      ? 'I could not find any media to download from that link.'
+      : `I could not find a ${choice} in that link. Try another option: video, audio or photo.`;
+  await ctx.reply(`❌ ${firstErr?.user ? firstErr.message : none}${extra}`);
 }
 
 // A song name goes to SoundCloud. A link goes straight to that site.
@@ -400,10 +462,11 @@ function siteCommand({ name, aliases = [], mode = 'video', icon, description, ex
     category: 'DOWNLOADER',
     description,
     async run(ctx) {
-      const url = findUrlLoose(ctx.args, ctx.msg);
+      const { choice, args } = takeChoice(ctx.args);
+      const url = findUrlLoose(args, ctx.msg);
       if (!url) return ctx.reply(`Send a link. Example: ${example}`);
       if (mode === 'audio') return handle(ctx, url, 'audio', icon);
-      return smartDownload(ctx, url, icon);
+      return smartDownload(ctx, url, icon, choice);
     },
   };
 }
@@ -495,17 +558,21 @@ export default [
     name: 'download',
     aliases: ['dl'],
     category: 'DOWNLOADER',
-    description: 'Download any video, sound, picture or file from a link',
+    description: 'Download from a link. Add video, audio or photo to choose',
     async run(ctx) {
-      const url = findUrlLoose(ctx.args, ctx.msg);
+      const { choice, args } = takeChoice(ctx.args);
+      const url = findUrlLoose(args, ctx.msg);
       if (!url) {
         return ctx.reply(
-          'Send a link, or reply to a message that has one.\n' +
-            'Works with videos, music, pictures and files.\n' +
-            'Example: !download https://...'
+          '📥 *Download from a link*\n\n' +
+            'Send a link, or reply to a message that has one, and say what you want:\n' +
+            '🎬 !download <link> video\n' +
+            '🎵 !download <link> audio\n' +
+            '🖼️ !download <link> photo\n\n' +
+            'Without a choice I send whatever the link has.'
         );
       }
-      await smartDownload(ctx, url);
+      await smartDownload(ctx, url, '📥', choice);
     },
   },
   {
