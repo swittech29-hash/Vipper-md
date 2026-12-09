@@ -612,12 +612,9 @@ if (musicFile) {
   configurePortal({ musicSrc: process.env.MUSIC_URL || '' });
 }
 const PAIR_KEY = process.env.PAIR_KEY || '123'; // shown on the pairing page, so treat it as public
-let pairBusy = false;
-
-// Payments: shows the "Payment code" box and Pay button on the website, and receives
-// ProwlPay's payment.success notifications (needs the raw body to check the signature).
 configurePortal({ payUrl: paymentsOn() ? PAY_URL : '' });
 app.post('/webhooks/prowlpay', express.raw({ type: '*/*', limit: '100kb' }), prowlpayWebhook);
+let pairBusy = false;
 
 // Very small brute-force guard: 5 wrong keys per IP per 15 minutes
 const fails = new Map();
@@ -665,8 +662,6 @@ async function checkRequest(req, res) {
     return null;
   }
 
-  // Payment: the M-Pesa code must be a real, unused payment of enough money.
-  // A number that already used a code can link again without paying twice.
   if (paymentsOn()) {
     const r = await checkPayment(number, req.body.code);
     if (!r.ok) {
