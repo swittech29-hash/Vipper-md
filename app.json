@@ -39,15 +39,15 @@
       "generator": "secret"
     },
     "SUPABASE_URL": {
-      "description": "Your Supabase project URL. Needed so linked numbers and settings survive restarts.",
-      "required": true
+      "description": "Your Supabase project URL. Use this OR DATABASE_URL so linked numbers and settings survive restarts.",
+      "required": false
     },
     "SUPABASE_KEY": {
       "description": "Your Supabase service key.",
-      "required": true
+      "required": false
     },
     "DATABASE_URL": {
-      "description": "OPTIONAL: PostgreSQL connection string for persistent storage. Supports Heroku Postgres, Supabase, Neon, Railway, etc. Format: postgres://user:password@host:5432/dbname?sslmode=require. Leave blank to run on SQLite only.",
+      "description": "PostgreSQL connection string (Heroku Postgres, Neon, Railway, Supabase's database URL, etc). Format: postgres://user:password@host:5432/dbname. Tables are created automatically. If set, it is used instead of Supabase. Leave both empty to run without a database (sessions are lost on restart).",
       "value": "",
       "required": false
     },
