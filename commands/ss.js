@@ -213,6 +213,35 @@ async function screenshot(url, full) {
   return null;
 }
 
+// ---------- Sending the picture ----------
+function detectMime(buf) {
+  if (buf[0] === 0xff && buf[1] === 0xd8) return 'image/jpeg';
+  if (buf[0] === 0x89 && buf[1] === 0x50) return 'image/png';
+  if (buf.subarray(0, 4).toString() === 'RIFF' && buf.subarray(8, 12).toString() === 'WEBP') return 'image/webp';
+  return 'image/jpeg';
+}
+
+// Tries a normal image first, then without "quoted", then as a document.
+async function sendShot(sock, from, msg, buffer, caption) {
+  const mimetype = detectMime(buffer);
+  const ext = mimetype.split('/')[1].replace('jpeg', 'jpg');
+  const attempts = [
+    ['image', () => sock.sendMessage(from, { image: buffer, mimetype, caption }, { quoted: msg })],
+    ['image (no quote)', () => sock.sendMessage(from, { image: buffer, mimetype, caption })],
+    ['document', () => sock.sendMessage(from, { document: buffer, mimetype, fileName: `screenshot.${ext}`, caption })],
+  ];
+  let lastErr;
+  for (const [label, send] of attempts) {
+    try {
+      return await send();
+    } catch (err) {
+      lastErr = err;
+      console.error(`[ss] sending as ${label} failed:`, err?.message || err);
+    }
+  }
+  throw lastErr;
+}
+
 // ---------- Command ----------
 export default {
   name: 'ss',
@@ -248,17 +277,10 @@ export default {
         return reply("❌ I couldn't take a screenshot of that site. It may be down, blocking bots, or too slow. Try again in a moment.");
       }
 
-      return await sock.sendMessage(
-        from,
-        {
-          image: buffer,
-          caption: `📸 ${url}${full ? '\n(full page)' : ''}`,
-        },
-        { quoted: msg }
-      );
+      return await sendShot(sock, from, msg, buffer, `📸 ${url}${full ? '\n(full page)' : ''}`);
     } catch (err) {
       console.error('[ss] failed:', err);
-      return reply('❌ Something went wrong taking that screenshot.').catch(() => {});
+      return reply(`❌ Couldn't send the screenshot.\n\nReason: ${String(err?.message || err).slice(0, 150)}`).catch(() => {});
     }
   },
 };
