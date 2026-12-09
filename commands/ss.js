@@ -5,6 +5,9 @@ import net from 'node:net';
 const WIDTH = 1280;
 const HEIGHT = 800;
 const MAX_FULL_HEIGHT = 8000; // tallest "full" screenshot (px)
+const MOBILE = { width: 390, height: 844 }; // phone-sized view (like an iPhone)
+const MOBILE_UA =
+  'Mozilla/5.0 (iPhone; CPU iPhone OS 17_4 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.4 Mobile/15E148 Safari/604.1';
 const NAV_TIMEOUT = 30_000;
 const API_TIMEOUT = 60_000;
 const UA = 'Mozilla/5.0 (compatible; WhatsApp-bot-screenshot/1.0)';
@@ -121,14 +124,24 @@ function getBrowser() {
   return browserPromise;
 }
 
-async function shotWithBrowser(url, full) {
+async function shotWithBrowser(url, full, mobile) {
   const browser = await getBrowser();
   const page = await browser.newPage();
+  const vw = mobile ? MOBILE.width : WIDTH;
+  const vh = mobile ? MOBILE.height : HEIGHT;
   try {
     await page.setUserAgent(
-      'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36'
+      mobile
+        ? MOBILE_UA
+        : 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36'
     );
-    await page.setViewport({ width: WIDTH, height: HEIGHT });
+    await page.setViewport({
+      width: vw,
+      height: vh,
+      deviceScaleFactor: mobile ? 2 : 1,
+      isMobile: !!mobile,
+      hasTouch: !!mobile,
+    });
 
     // Check every request (including redirects) so nothing internal can be reached
     await page.setRequestInterception(true);
@@ -152,8 +165,8 @@ async function shotWithBrowser(url, full) {
 
     const opts = { type: 'jpeg', quality: 80 };
     if (full) {
-      const height = await page.evaluate(() => document.documentElement.scrollHeight).catch(() => HEIGHT);
-      opts.clip = { x: 0, y: 0, width: WIDTH, height: Math.min(Math.max(height, HEIGHT), MAX_FULL_HEIGHT) };
+      const height = await page.evaluate(() => document.documentElement.scrollHeight).catch(() => vh);
+      opts.clip = { x: 0, y: 0, width: vw, height: Math.min(Math.max(height, vh), MAX_FULL_HEIGHT) };
       opts.captureBeyondViewport = true;
     }
     const buf = await page.screenshot(opts);
@@ -180,23 +193,30 @@ async function fetchImage(endpoint) {
 const SERVICES = [
   {
     name: 'thum.io',
-    get: (url, full) =>
-      fetchImage(
-        `https://image.thum.io/get/${full ? 'fullpage/' : ''}width/${WIDTH}/${full ? '' : `crop/${HEIGHT}/`}noanimate/${url}`
-      ),
+    get: (url, full, mobile) => {
+      const w = mobile ? MOBILE.width : WIDTH;
+      const h = mobile ? MOBILE.height : HEIGHT;
+      return fetchImage(
+        `https://image.thum.io/get/${full ? 'fullpage/' : ''}width/${w}/${full ? '' : `crop/${h}/`}noanimate/${url}`
+      );
+    },
   },
   {
     name: 'mshots',
-    get: (url) => fetchImage(`https://s.wordpress.com/mshots/v1/${encodeURIComponent(url)}?w=${WIDTH}&h=${HEIGHT}`),
+    get: (url, full, mobile) => {
+      const w = mobile ? MOBILE.width : WIDTH;
+      const h = mobile ? MOBILE.height : HEIGHT;
+      return fetchImage(`https://s.wordpress.com/mshots/v1/${encodeURIComponent(url)}?w=${w}&h=${h}`);
+    },
   },
 ];
 
-async function screenshot(url, full) {
+async function screenshot(url, full, mobile) {
   const errors = [];
 
   if (puppeteer) {
     try {
-      return await shotWithBrowser(url, full);
+      return await shotWithBrowser(url, full, mobile);
     } catch (err) {
       errors.push(`browser: ${err.message}`);
     }
@@ -204,7 +224,7 @@ async function screenshot(url, full) {
 
   for (const svc of SERVICES) {
     try {
-      return await svc.get(url, full);
+      return await svc.get(url, full, mobile);
     } catch (err) {
       errors.push(`${svc.name}: ${err.message}`);
     }
@@ -255,12 +275,16 @@ export default {
       '*!ss example.com*\n\n' +
       'Add *full* to capture the whole page:\n' +
       '*!ss example.com full*\n\n' +
+      'Add *mobile* to see it as on a phone:\n' +
+      '*!ss example.com mobile*\n' +
+      '(you can combine them: *!ss example.com mobile full*)\n\n' +
       'You can also reply to a message that has a link in it.';
 
     try {
       const args = String(text || '').trim();
       const full = /(^|\s)(full|fullpage|long)(\s|$)/i.test(args);
-      const cleaned = args.replace(/(^|\s)(full|fullpage|long)(?=\s|$)/gi, ' ');
+      const mobile = /(^|\s)(mobile|phone|m)(\s|$)/i.test(args);
+      const cleaned = args.replace(/(^|\s)(full|fullpage|long|mobile|phone|m)(?=\s|$)/gi, ' ');
 
       const quoted = quotedOf(msg.message);
       const url = findUrl(cleaned) || findUrl(textOf(quoted));
@@ -272,12 +296,12 @@ export default {
 
       await reply(`⏳ Taking a screenshot of ${url} ...`).catch(() => {});
 
-      const buffer = await screenshot(url, full);
+      const buffer = await screenshot(url, full, mobile);
       if (!buffer) {
         return reply("❌ I couldn't take a screenshot of that site. It may be down, blocking bots, or too slow. Try again in a moment.");
       }
 
-      return await sendShot(sock, from, msg, buffer, `📸 ${url}${full ? '\n(full page)' : ''}`);
+      return await sendShot(sock, from, msg, buffer, `📸 ${url}${mobile || full ? `\n(${[mobile && 'mobile view', full && 'full page'].filter(Boolean).join(', ')})` : ''}`);
     } catch (err) {
       console.error('[ss] failed:', err);
       return reply(`❌ Couldn't send the screenshot.\n\nReason: ${String(err?.message || err).slice(0, 150)}`).catch(() => {});
