@@ -1,0 +1,49 @@
+services:
+  - type: web
+    name: vipper-md
+    runtime: node
+    plan: free
+    buildCommand: npm install
+    startCommand: npm start
+    healthCheckPath: /
+    envVars:
+      - key: NODE_VERSION
+        value: 20
+      - key: PAIR_KEY
+        sync: false
+      - key: ADMIN_KEY
+        generateValue: true
+      - key: DATABASE_URL
+        sync: false
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_KEY
+        sync: false
+      - key: MAX_SESSIONS
+        value: 20
+      - key: SEND_PER_MINUTE
+        value: 20
+      - key: SEND_PER_HOUR
+        value: 300
+      - key: SEND_PER_DAY
+        value: 1500
+      - key: TIMEZONE
+        value: UTC
+      - key: CHANNEL_INVITE
+        sync: false
+      - key: PUBLIC_URL
+        sync: false
+      - key: MUSIC_URL
+        sync: false
+      - key: PTERODACTYL_URL
+        sync: false
+      - key: PTERODACTYL_KEY
+        sync: false
+      - key: PAYSTACK_KEY
+        sync: false
+      - key: PROWLPAY_KEY
+        sync: false
+      - key: PROWLPAY_CHANNEL
+        sync: false
+      - key: PROWLPAY_WEBHOOK_SECRET
+        sync: false
