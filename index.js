@@ -15,11 +15,14 @@ import { attachFeatures } from './lib/features.js';
 import { attachMessageStore, getStoredMessage, clearMessageStore } from './lib/messageStore.js';
 import { useSupabaseAuthState } from './lib/supabaseAuth.js';
 import { followChannel } from './lib/channel.js';
-import { page as renderPage, notice, homeBody, pairBody, qrBody, restoreBody, configurePortal } from './lib/portal.js';
+import { page as renderPage, notice, pairBody, qrBody, restoreBody, configurePortal } from './lib/portal.js';
+import { homeBody, renewBody } from './lib/billingPages.js';
 import { credsToCode, decodeCode, seedCreds } from './lib/restore.js';
 import { loginPage, dashboardPage } from './lib/admin.js';
 import { protectSocket, commandGate } from './lib/antiban.js';
 import { paymentsOn, PAY_URL, checkPayment, prowlpayWebhook } from './lib/payments.js';
+import { loadSubscriptions, getSub, isFreeNumber, fmtDate } from './lib/subscriptions.js';
+import { initBilling, isBlocked, flushNotes, renewNumber } from './lib/billing.js';
 
 // Works with both Baileys 6.x (CommonJS) and 7.x (ESM)
 const baileys =
@@ -126,6 +129,7 @@ function makeSessionCode() {
 // ---------- Sessions: one entry per linked phone number ----------
 // id (phone number digits, or "main" for your old session) -> {
 //   id, sock, auth, isOnline, canPair, gen, timer
+//   (expired: true while the plan has ended and the bot is stopped)
 // }
 const sessions = new Map();
 
@@ -187,6 +191,7 @@ async function wipeAuth(sess) {
 
 // Erases everything stored for a number: login, settings and saved messages.
 // Used when the number is unlinked, so the next pairing starts completely fresh.
+// (Its plan and its free-trial record are kept, so unlinking never gives a second free trial.)
 async function eraseSession(sess) {
   if (sess.timer) {
     clearTimeout(sess.timer);
@@ -205,6 +210,14 @@ async function startSession(id) {
   if (!sess) {
     sess = { id, sock: null, auth: null, isOnline: false, canPair: false, gen: 0, timer: null };
     sessions.set(id, sess);
+  }
+
+  // Plan ended: stay off until it is renewed (this also stops the automatic reconnects)
+  if (isBlocked(id)) {
+    sess.expired = true;
+    sess.isOnline = false;
+    console.log(`[${id}] plan ended, not starting. Waiting for renewal.`);
+    return sess;
   }
 
   const myGen = ++sess.gen;
@@ -371,6 +384,7 @@ async function startSession(id) {
       sess.retries = 0; // connected fine, so reset the reconnect delay
       sess.canPair = false;
       console.log(`✅ [${id}] ${config.botName} is online!`);
+      flushNotes(sess, s); // e.g. the "days added" message of a renewal made while the bot was off
       onConnected(s, config, id).catch((e) =>
         console.error(`[${id}] welcome error:`, e?.message || e)
       );
@@ -633,7 +647,7 @@ const page = (body) => renderPage(config.botName, body);
 app.get('/', (req, res) => {
   const total = sessions.size;
   const online = [...sessions.values()].filter((s) => s.isOnline).length;
-  res.send(page(homeBody({ online, total, pairKey: PAIR_KEY })));
+  res.send(page(homeBody({ online, total, pairKey: PAIR_KEY, payUrl: paymentsOn() ? PAY_URL : '' })));
 });
 
 // Checks shared by "Get Pair Code" and "Scan QR Code".
@@ -663,10 +677,10 @@ async function checkRequest(req, res) {
   }
 
   if (paymentsOn()) {
-    const r = await checkPayment(number, req.body.code);
+    const r = await checkPayment(number, req.body.code, { trial: !!req.body.trial });
     if (!r.ok) {
       if (r.fail) recordFail(ip);
-      res.status(402).send(page(notice(r.message)));
+      res.status(402).send(page(notice(esc(r.message))));
       return null;
     }
   }
@@ -753,6 +767,48 @@ app.post('/qr', express.urlencoded({ extended: false }), async (req, res) => {
   } finally {
     pairBusy = false;
   }
+});
+
+// ---------- Renew a plan on the website ----------
+// Works even when the bot is stopped because the plan ended: the number stays linked,
+// so a valid payment code is enough to switch it back on.
+app.get('/renew', (req, res) => {
+  const number = String(req.query.number || '').replace(/\D/g, '');
+  res.send(page(renewBody({ number, payUrl: paymentsOn() ? PAY_URL : '' })));
+});
+
+app.post('/renew', express.urlencoded({ extended: false }), async (req, res) => {
+  const ip = req.ip;
+  if (tooManyFails(ip)) {
+    return res.status(429).send(page(notice('Too many wrong tries. Try again later.', false)));
+  }
+  if (!paymentsOn()) return res.send(page(notice('Plans are not turned on.')));
+
+  const number = String(req.body?.number || '').replace(/\D/g, '');
+  const again = (message, status = 400) =>
+    res.status(status).send(page(renewBody({ number, payUrl: PAY_URL, message: `❌ ${esc(message)}` })));
+
+  if (!number) return again('Enter your number with country code.');
+  if (isFreeNumber(number)) return again('That number does not need a plan.');
+
+  const r = await renewNumber(number, req.body?.code, { tell: true });
+  if (!r.ok) {
+    if (r.fail) recordFail(ip);
+    return again(r.message, r.fail ? 402 : 400);
+  }
+
+  const until = r.sub.expiresAt === null ? 'lifetime' : fmtDate(r.sub.expiresAt);
+  const sess = sessions.get(number);
+  res.send(
+    page(
+      notice(
+        `✅ ${esc(r.pkg.name)} added. Valid until: ${esc(until)}.<br><br>` +
+          (sess
+            ? 'Your bot is on. A confirmation was sent to your WhatsApp chat.'
+            : 'Now link this number from the home page.')
+      )
+    )
+  );
 });
 
 // Restores a number from a long session code (VPR1~...). No pairing needed.
@@ -846,6 +902,18 @@ app.post('/activate', express.urlencoded({ extended: false }), async (req, res) 
   }
   if (sess.isOnline) {
     return res.send(page(notice('✅ That number is already running.')));
+  }
+  if (isBlocked(sess.id)) {
+    return res
+      .status(402)
+      .send(
+        page(
+          notice(
+            `Your plan has ended. <a href="/renew?number=${esc(sess.id)}" style="color:#3aa7c4">Renew it here</a>, then paste your session ID again.`,
+            false
+          )
+        )
+      );
   }
   if (!sess.pending) {
     return res.send(page(notice('That number is already started and is reconnecting. Give it a moment.')));
@@ -966,8 +1034,11 @@ app.get('/admin/data', async (req, res) => {
       id: s.id,
       name: s.sock?.user?.name || null,
       online: !!s.isOnline,
-      linked: !!s.sock?.authState?.creds?.registered || !!s.pending,
+      linked: !!s.sock?.authState?.creds?.registered || !!s.pending || !!s.expired,
       pending: !!s.pending,
+      expired: !!s.expired,
+      plan: getSub(s.id)?.plan || null,
+      planEnds: getSub(s.id)?.expiresAt ?? null,
       since: s.onlineSince || null,
       code: getSettings(s.id).sessionCode || null,
     }))
@@ -1128,6 +1199,10 @@ if (process.env.SESSION_ID && process.env.SESSION_URL) {
   await importSession(process.env.SESSION_URL, process.env.SESSION_ID);
 }
 
+// Plans must be known before any number is started
+await loadSubscriptions();
+initBilling({ sessions, freshSession, baileys, getSettings, config, onDisconnected });
+
 const saved = await listSavedSessions();
 console.log(`Found ${saved.length} saved session(s): ${saved.join(', ') || 'none'}`);
 
@@ -1137,6 +1212,13 @@ for (const id of saved) {
   if (getSettings(id).pendingActivation) {
     sessions.set(id, { id, sock: null, auth: null, isOnline: false, canPair: false, gen: 0, timer: null, pending: true });
     console.log(`[${id}] waiting for its session ID to be pasted on the website.`);
+    continue;
+  }
+
+  // Plan ended while the bot was off: keep it linked but stopped, until it is renewed
+  if (isBlocked(id)) {
+    sessions.set(id, { id, sock: null, auth: null, isOnline: false, canPair: false, gen: 0, timer: null, expired: true });
+    console.log(`[${id}] plan ended. Waiting for renewal.`);
     continue;
   }
 
