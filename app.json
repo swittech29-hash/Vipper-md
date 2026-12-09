@@ -1,17 +1,25 @@
 {
   "name": "Vipper-MD",
-  "description": "Multi-number WhatsApp bot built on Baileys. Link as many numbers as you like from one pairing page.",
+  "description": "Multi-number WhatsApp bot built on Baileys. Link as many numbers as you like from one pairing page. Fast downloads, AI, group management and payments.",
+  "logo": "https://i.ibb.co/vvDbfpFw/foxybot.png",
   "repository": "https://github.com/swittech29-hash/Vipper-md",
   "keywords": [
     "whatsapp",
     "bot",
     "baileys",
     "nodejs",
-    "multi-session"
+    "multi-session",
+    "session"
   ],
   "buildpacks": [
     {
       "url": "heroku/nodejs"
+    },
+    {
+      "url": "https://github.com/jonathanong/heroku-buildpack-ffmpeg-latest.git"
+    },
+    {
+      "url": "https://github.com/clhuang/heroku-buildpack-webp-binaries.git"
     }
   ],
   "formation": {
@@ -37,6 +45,11 @@
     "SUPABASE_KEY": {
       "description": "Your Supabase service key.",
       "required": true
+    },
+    "DATABASE_URL": {
+      "description": "OPTIONAL: PostgreSQL connection string for persistent storage. Supports Heroku Postgres, Supabase, Neon, Railway, etc. Format: postgres://user:password@host:5432/dbname?sslmode=require. Leave blank to run on SQLite only.",
+      "value": "",
+      "required": false
     },
     "MAX_SESSIONS": {
       "description": "Most WhatsApp numbers that can be linked at the same time.",
@@ -82,6 +95,36 @@
     },
     "SESSION_ID": {
       "description": "Only to move a session from another bot: the session ID it gave you. Treat it like a password. It works once.",
+      "required": false
+    },
+    "PTERODACTYL_KEY": {
+      "description": "OPTIONAL: Your Pterodactyl Application API key (ptlc_...). Only needed if you use panel commands.",
+      "value": "",
+      "required": false
+    },
+    "PTERODACTYL_URL": {
+      "description": "OPTIONAL: Your Pterodactyl panel URL (e.g. https://panel.example.com). Only needed if you use panel commands.",
+      "value": "",
+      "required": false
+    },
+    "PAYSTACK_KEY": {
+      "description": "OPTIONAL: Your Paystack secret key (sk_live_... or sk_test_...). Only needed for M-Pesa STK push payments.",
+      "value": "",
+      "required": false
+    },
+    "PROWLPAY_KEY": {
+      "description": "OPTIONAL: Your ProwlPay API key. Required only if you use the .pay commands for M-Pesa / ProwlPay payments.",
+      "value": "",
+      "required": false
+    },
+    "PROWLPAY_CHANNEL": {
+      "description": "OPTIONAL: Default ProwlPay channel ID or shortcode (e.g. 'mpesa' or a numeric channel). Used when no channel is set via .pay setchannel.",
+      "value": "",
+      "required": false
+    },
+    "PROWLPAY_WEBHOOK_SECRET": {
+      "description": "OPTIONAL: Secret used to verify ProwlPay webhook callbacks. Leave blank if you don't use webhooks.",
+      "value": "",
       "required": false
     }
   }
