@@ -99,6 +99,10 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const esc = (s) =>
   String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
+// Emojis the bot reacts with when it runs a command (one is picked at random each time)
+const COMMAND_REACTIONS = ['👍', '❤️', '🔥', '😂', '😮', '🙏', '👏', '💯', '✅', '⚡', '🎉', '😎', '🚀', '✨'];
+const randomReaction = () => COMMAND_REACTIONS[Math.floor(Math.random() * COMMAND_REACTIONS.length)];
+
 let cachedVersion = null;
 async function getVersion() {
   if (cachedVersion) return cachedVersion;
@@ -255,8 +259,9 @@ async function startSession(id) {
 
   sess.sock = s;
   attachMessageStore(s, id, baileys);
-  // Direct send, kept BEFORE the throttle is attached. Only used for the session ID
-  // messages sent to the number's own chat, so they are not slowed down by the throttle.
+  // Direct send, kept BEFORE the throttle is attached. Used for the session ID messages
+  // sent to the number's own chat, and for the quick emoji reaction to a command,
+  // so neither is slowed down by the throttle.
   const rawSend = s.sendMessage.bind(s);
   // Every message this number sends now goes through the throttle (delays, limits)
   protectSocket(s, id, { isGhost: () => !!getSettings(id).ghost });
@@ -520,6 +525,10 @@ async function startSession(id) {
             continue;
           }
         }
+
+        // The command is allowed to run: react to it with a random emoji.
+        // Not awaited, so the command starts at once; a failed reaction is ignored.
+        rawSend(from, { react: { text: randomReaction(), key: msg.key } }).catch(() => {});
 
         try {
           await cmd.run({
