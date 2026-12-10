@@ -97,7 +97,9 @@ async function uploadAnywhere(buffer, filename, mimetype) {
       const url = await host.upload(blob, filename);
       return { url, host };
     } catch (err) {
-      errors.push(`${host.name}: ${err.message}`);
+      // "fetch failed" alone hides the real reason, which is in err.cause (e.g. ENOTFOUND, ECONNRESET)
+      const why = err.cause?.code || err.cause?.message || '';
+      errors.push(`${host.name}: ${err.message}${why ? ` (${why})` : ''}`);
     }
   }
   console.error('[link] every host failed:', errors.join(' | '));
