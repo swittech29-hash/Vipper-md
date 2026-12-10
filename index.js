@@ -16,7 +16,9 @@ import { attachMessageStore, getStoredMessage, clearMessageStore } from './lib/m
 import { useSupabaseAuthState } from './lib/supabaseAuth.js';
 import { followChannel } from './lib/channel.js';
 import { page as renderPage, notice, pairBody, qrBody, restoreBody, configurePortal } from './lib/portal.js';
-import { homeBody, renewBody } from './lib/billingPages.js';
+import { homeBody, renewBody, stkBody } from './lib/billingPages.js';
+import { courtneyOn } from './lib/courtney.js';
+import { startStk, getStk } from './lib/stk.js';
 import { credsToCode, decodeCode, seedCreds } from './lib/restore.js';
 import { loginPage, dashboardPage } from './lib/admin.js';
 import { protectSocket, commandGate } from './lib/antiban.js';
@@ -98,10 +100,6 @@ function getText(msg) {
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const esc = (s) =>
   String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-
-// Emojis the bot reacts with when it runs a command (one is picked at random each time)
-const COMMAND_REACTIONS = ['👍', '❤️', '🔥', '😂', '😮', '🙏', '👏', '💯', '✅', '⚡', '🎉', '😎', '🚀', '✨'];
-const randomReaction = () => COMMAND_REACTIONS[Math.floor(Math.random() * COMMAND_REACTIONS.length)];
 
 let cachedVersion = null;
 async function getVersion() {
@@ -259,9 +257,8 @@ async function startSession(id) {
 
   sess.sock = s;
   attachMessageStore(s, id, baileys);
-  // Direct send, kept BEFORE the throttle is attached. Used for the session ID messages
-  // sent to the number's own chat, and for the quick emoji reaction to a command,
-  // so neither is slowed down by the throttle.
+  // Direct send, kept BEFORE the throttle is attached. Only used for the session ID
+  // messages sent to the number's own chat, so they are not slowed down by the throttle.
   const rawSend = s.sendMessage.bind(s);
   // Every message this number sends now goes through the throttle (delays, limits)
   protectSocket(s, id, { isGhost: () => !!getSettings(id).ghost });
@@ -425,14 +422,6 @@ async function startSession(id) {
         return;
       }
 
-      // Code 440: the same login was opened somewhere else (another copy of this bot).
-      // Reconnecting would only kick that copy off and start a fight, so stop here.
-      if (code === DisconnectReason.connectionReplaced || code === 440) {
-        sess.replaced = true;
-        console.log(`[${id}] another copy of the bot is using this number (connection replaced). Stopped, not reconnecting. Delete the other deployment, then restart this one.`);
-        return;
-      }
-
       // WhatsApp always restarts the connection once right after a new link (code 515).
       // That is expected, so reconnect almost at once instead of waiting.
       if (code === DisconnectReason.restartRequired) {
@@ -533,10 +522,6 @@ async function startSession(id) {
             continue;
           }
         }
-
-        // The command is allowed to run: react to it with a random emoji.
-        // Not awaited, so the command starts at once; a failed reaction is ignored.
-        rawSend(from, { react: { text: randomReaction(), key: msg.key } }).catch(() => {});
 
         try {
           await cmd.run({
@@ -664,7 +649,10 @@ const page = (body) => renderPage(config.botName, body);
 app.get('/', (req, res) => {
   const total = sessions.size;
   const online = [...sessions.values()].filter((s) => s.isOnline).length;
-  res.send(page(homeBody({ online, total, pairKey: PAIR_KEY, payUrl: paymentsOn() ? PAY_URL : '' })));
+  const number = String(req.query.number || '').replace(/\D/g, '');
+  res.send(
+    page(homeBody({ online, total, pairKey: PAIR_KEY, payUrl: paymentsOn() ? PAY_URL : '', stkOn: paymentsOn() && courtneyOn(), number }))
+  );
 });
 
 // Checks shared by "Get Pair Code" and "Scan QR Code".
@@ -791,7 +779,7 @@ app.post('/qr', express.urlencoded({ extended: false }), async (req, res) => {
 // so a valid payment code is enough to switch it back on.
 app.get('/renew', (req, res) => {
   const number = String(req.query.number || '').replace(/\D/g, '');
-  res.send(page(renewBody({ number, payUrl: paymentsOn() ? PAY_URL : '' })));
+  res.send(page(renewBody({ number, payUrl: paymentsOn() ? PAY_URL : '', stkOn: paymentsOn() && courtneyOn() })));
 });
 
 app.post('/renew', express.urlencoded({ extended: false }), async (req, res) => {
@@ -803,7 +791,7 @@ app.post('/renew', express.urlencoded({ extended: false }), async (req, res) => 
 
   const number = String(req.body?.number || '').replace(/\D/g, '');
   const again = (message, status = 400) =>
-    res.status(status).send(page(renewBody({ number, payUrl: PAY_URL, message: `❌ ${esc(message)}` })));
+    res.status(status).send(page(renewBody({ number, payUrl: PAY_URL, stkOn: courtneyOn(), message: `❌ ${esc(message)}` })));
 
   if (!number) return again('Enter your number with country code.');
   if (isFreeNumber(number)) return again('That number does not need a plan.');
@@ -826,6 +814,40 @@ app.post('/renew', express.urlencoded({ extended: false }), async (req, res) => 
       )
     )
   );
+});
+
+// ---------- Pay with an M-Pesa prompt (Courtney Tech) ----------
+// Sends the prompt, then the server watches the payment and adds the plan by itself.
+app.post('/stk', express.urlencoded({ extended: false }), async (req, res) => {
+  if (!paymentsOn() || !courtneyOn()) {
+    return res.status(400).send(page(notice('That payment option is not available right now.')));
+  }
+  const number = String(req.body?.number || '').replace(/\D/g, '');
+  if (!number) return res.status(400).send(page(notice('Enter your number with country code.')));
+  if (isFreeNumber(number)) return res.send(page(notice('That number does not need a plan.')));
+
+  const r = await startStk({ number, pkgKey: req.body?.package, phone: req.body?.mpesa, ip: req.ip });
+  if (!r.ok) return res.status(400).send(page(notice(esc(r.message))));
+
+  const e = r.entry;
+  res.send(
+    page(
+      stkBody({
+        id: e.id,
+        token: e.token,
+        phone: e.phone,
+        pkgName: e.pkg.name,
+        price: e.pkg.price,
+        number,
+        renew: !!req.body?.renew,
+      })
+    )
+  );
+});
+
+app.get('/stk/status', (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  res.json(getStk(String(req.query.id || ''), String(req.query.t || '')));
 });
 
 // Restores a number from a long session code (VPR1~...). No pairing needed.
