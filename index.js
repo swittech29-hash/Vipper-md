@@ -101,6 +101,10 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const esc = (s) =>
   String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
+// Emojis the bot reacts with when it runs a command (one is picked at random each time)
+const COMMAND_REACTIONS = ['👍', '❤️', '🔥', '😂', '😮', '🙏', '👏', '💯', '✅', '⚡', '🎉', '😎', '🚀', '✨'];
+const randomReaction = () => COMMAND_REACTIONS[Math.floor(Math.random() * COMMAND_REACTIONS.length)];
+
 let cachedVersion = null;
 async function getVersion() {
   if (cachedVersion) return cachedVersion;
@@ -257,8 +261,9 @@ async function startSession(id) {
 
   sess.sock = s;
   attachMessageStore(s, id, baileys);
-  // Direct send, kept BEFORE the throttle is attached. Only used for the session ID
-  // messages sent to the number's own chat, so they are not slowed down by the throttle.
+  // Direct send, kept BEFORE the throttle is attached. Used for the session ID messages
+  // sent to the number's own chat, and for the quick emoji reaction to a command,
+  // so neither is slowed down by the throttle.
   const rawSend = s.sendMessage.bind(s);
   // Every message this number sends now goes through the throttle (delays, limits)
   protectSocket(s, id, { isGhost: () => !!getSettings(id).ghost });
@@ -422,6 +427,14 @@ async function startSession(id) {
         return;
       }
 
+      // Code 440: the same login was opened somewhere else (another copy of this bot).
+      // Reconnecting would only kick that copy off and start a fight, so stop here.
+      if (code === DisconnectReason.connectionReplaced || code === 440) {
+        sess.replaced = true;
+        console.log(`[${id}] another copy of the bot is using this number (connection replaced). Stopped, not reconnecting. Delete the other deployment, then restart this one.`);
+        return;
+      }
+
       // WhatsApp always restarts the connection once right after a new link (code 515).
       // That is expected, so reconnect almost at once instead of waiting.
       if (code === DisconnectReason.restartRequired) {
@@ -522,6 +535,10 @@ async function startSession(id) {
             continue;
           }
         }
+
+        // The command is allowed to run: react to it with a random emoji.
+        // Not awaited, so the command starts at once; a failed reaction is ignored.
+        rawSend(from, { react: { text: randomReaction(), key: msg.key } }).catch(() => {});
 
         try {
           await cmd.run({
