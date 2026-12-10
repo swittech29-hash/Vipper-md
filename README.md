@@ -32,6 +32,6 @@
 
 [![Channel](https://img.shields.io/badge/WHATSAPP%20CHANNEL-25D366?style=for-the-badge&logo=whatsapp&logoColor=white)](https://whatsapp.com/channel/0029VbEO2qH8V0trYvsxMw2W)
 
-<img src="https://readme-typing-svg.demolab.com?font=Orbitron&size=28&color=FF6A00&center=true&vCenter=true&width=500&lines=ENHANCED+BY+SWIFT+SPIRIT;POWERED+BY+AI;FORGED+IN+FIRE;SWIFT+TECH+⚡" alt="Bottom animation">
+<img src="https://readme-typing-svg.demolab.com?font=Orbitron&size=28&color=FF6A00&center=true&vCenter=true&width=500&lines=ENHANCED+BY+SWIFT+SPIRIT;POWERED+BY+AI;FORGED+IN+FIRE;SWIFT+TECH+%E2%9A%A1" alt="Bottom animation">
 
 </div>
