@@ -425,6 +425,14 @@ async function startSession(id) {
         return;
       }
 
+      // Code 440: the same login was opened somewhere else (another copy of this bot).
+      // Reconnecting would only kick that copy off and start a fight, so stop here.
+      if (code === DisconnectReason.connectionReplaced || code === 440) {
+        sess.replaced = true;
+        console.log(`[${id}] another copy of the bot is using this number (connection replaced). Stopped, not reconnecting. Delete the other deployment, then restart this one.`);
+        return;
+      }
+
       // WhatsApp always restarts the connection once right after a new link (code 515).
       // That is expected, so reconnect almost at once instead of waiting.
       if (code === DisconnectReason.restartRequired) {
