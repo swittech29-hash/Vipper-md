@@ -1,10 +1,12 @@
 <div align="center">
 
-<img src="https://readme-typing-svg.demolab.com?font=Orbitron&size=24&color=00E5FF&center=true&vCenter=true&width=500&lines=WELCOME+TO+SWIFT+BOT;FAST+%26+RELIABLE;BUILT+BY+SWIFT+TECH" alt="Top animation">
+<img src="https://readme-typing-svg.demolab.com?font=Orbitron&size=22&color=00E5FF&center=true&vCenter=true&width=500&lines=WELCOME+TO+SWIFT+MD;FAST+%26+RELIABLE;BUILT+BY+SWIFT+TECH" alt="Top animation">
 
-<img src="assets/banner.png" alt="Swift Bot" width="100%">
+<img src="https://readme-typing-svg.demolab.com?font=Orbitron&weight=900&size=40&color=FF00E6&center=true&vCenter=true&width=500&height=60&lines=VIPPER-MD" alt="Vipper-MD">
 
-# • SWIFT BOT •
+<img src="banner.png" alt="Swift MD" width="450">
+
+# • SWIFT MD •
 
 ---
 
