@@ -4,7 +4,7 @@
 
 <img src="https://readme-typing-svg.demolab.com?font=Orbitron&weight=900&size=40&color=FF00E6&center=true&vCenter=true&width=500&height=60&lines=VIPPER-MD" alt="Vipper-MD">
 
-<img src="banner.png" alt="Swift MD" width="450">
+<img src="assets/banner.png" alt="Swift MD" width="450">
 
 # • SWIFT MD •
 
