@@ -2,9 +2,11 @@
 // .qr  (sent as the caption of a photo, or as a reply to a photo)
 //                      -> the photo is uploaded to Catbox, and a QR code for its link is sent.
 //
-// Uses the Obito Tech API: GET /tools/image2qr?url=<link>   (falls back to api.qrserver.com)
+// Uses the Obito Tech API: GET /tools/qrcode?q=<text or link>
+// (and /tools/image2qr?url=<link> as a second try, then api.qrserver.com directly)
 // Settings (all optional):
-//   QR_API_URL     address of the API
+//   QR_TEXT_API_URL  address of the text/link QR API
+//   QR_API_URL       address of the image2qr API
 //   QR_PER_HOUR    QR codes per person per hour (default 15)
 //
 // Privacy: a photo is uploaded to catbox.moe, where anyone who has the link can see it.
@@ -14,6 +16,7 @@ import * as baileysNs from '@whiskeysockets/baileys';
 const baileys =
   baileysNs.default && typeof baileysNs.default === 'object' ? baileysNs.default : baileysNs;
 
+const TEXT_API = (process.env.QR_TEXT_API_URL || 'https://obitotechapis.devs.surf/tools/qrcode').replace(/\/+$/, '');
 const API = (process.env.QR_API_URL || 'https://obitotechapis.devs.surf/tools/image2qr').replace(/\/+$/, '');
 const QR_HOST = 'https://api.qrserver.com/v1/create-qr-code/';
 const CATBOX = 'https://catbox.moe/user/api.php';
@@ -63,23 +66,33 @@ async function fetchQrImage(url) {
   return buffer;
 }
 
-// Makes the QR picture for a link, using the Obito API first and QRServer directly if that fails
+// Asks one of the Obito endpoints for a QR picture address, then downloads that picture
+async function viaApi(endpoint, param, data) {
+  const res = await fetch(`${endpoint}?${new URLSearchParams({ [param]: data })}`, {
+    headers: { 'User-Agent': UA, Accept: 'application/json' },
+    signal: AbortSignal.timeout(API_TIMEOUT),
+  });
+  const json = await res.json().catch(() => null);
+  const url = json?.result?.url || json?.result?.qr;
+  if (!res.ok || !json?.status || typeof url !== 'string') {
+    throw new Error(`API replied ${res.status}: ${JSON.stringify(json)?.slice(0, 120)}`);
+  }
+  // The API makes a small picture; ask QRServer for a bigger one so it scans easily
+  return fetchQrImage(url.replace(/size=\d+x\d+/, 'size=600x600'));
+}
+
+// Makes the QR picture: text/link API first, then image2qr (links only), then QRServer directly
 async function makeQr(data) {
+  try {
+    return await viaApi(TEXT_API, 'q', data);
+  } catch (err) {
+    console.error('[qr] text API failed:', err.message);
+  }
   if (isHttpUrl(data)) {
     try {
-      const res = await fetch(`${API}?${new URLSearchParams({ url: data })}`, {
-        headers: { 'User-Agent': UA, Accept: 'application/json' },
-        signal: AbortSignal.timeout(API_TIMEOUT),
-      });
-      const json = await res.json().catch(() => null);
-      const qr = json?.result?.qr;
-      if (res.ok && json?.status && typeof qr === 'string') {
-        // The API makes a small 300x300 picture; ask QRServer for a bigger one
-        return await fetchQrImage(qr.replace('size=300x300', 'size=600x600'));
-      }
-      throw new Error(`API replied ${res.status}: ${JSON.stringify(json)?.slice(0, 120)}`);
+      return await viaApi(API, 'url', data);
     } catch (err) {
-      console.error('[qr] API failed, using QRServer directly:', err.message);
+      console.error('[qr] image2qr API failed:', err.message);
     }
   }
   return fetchQrImage(directQr(data));
