@@ -100,7 +100,8 @@ async function lookup(link) {
     stats: r.stats || {},
     // No watermark first; the watermarked copy is only a last resort
     videos: uniq([r.hd, r.play_no_watermark, r.play, r.watermark]),
-    audio: r.audio || '',
+    audio: r.audio || r.audio_url || '',
+    type: String(r.type || ''),
   };
 }
 
@@ -155,6 +156,19 @@ async function prepare({ sessionId, sender, text, msg, isOwner, reply }, usageTe
   }
 }
 
+// TikTok sounds are usually AAC (m4a), which WhatsApp wants labelled audio/mp4, not mp3
+async function sendSound({ sock, msg, from, reply }, info, refund) {
+  try {
+    const audio = await fetchBytes(info.audio, MAX_FILE);
+    const mimetype = /mime_type=audio_mpeg/i.test(info.audio) ? 'audio/mpeg' : 'audio/mp4';
+    await sock.sendMessage(from, { audio, mimetype, ptt: false }, { quoted: msg });
+  } catch (err) {
+    console.error('[tiktok] audio failed:', err.message);
+    refund();
+    await reply('❌ I could not download the sound. Please try again in a moment.');
+  }
+}
+
 const VIDEO_USAGE =
   '🎵 *TikTok downloader*\n\n' +
   'Send the command with a TikTok link, like:\n' +
@@ -182,6 +196,8 @@ const tiktok = {
     const { info, refund } = got;
 
     if (!info.videos.length) {
+      // Some links (a sound page, for example) only have audio: send that instead
+      if (info.audio) return sendSound(ctx, info, refund);
       refund();
       return reply('❌ I could not find a video at that link.');
     }
@@ -266,14 +282,7 @@ const ttmp3 = {
       return reply('❌ I could not find the sound for that TikTok.');
     }
 
-    try {
-      const audio = await fetchBytes(info.audio, MAX_FILE);
-      await sock.sendMessage(from, { audio, mimetype: 'audio/mpeg', ptt: false }, { quoted: msg });
-    } catch (err) {
-      console.error('[tiktok] audio failed:', err.message);
-      refund();
-      await reply('❌ I could not download the sound. Please try again in a moment.');
-    }
+    return sendSound(ctx, info, refund);
   },
 };
 
