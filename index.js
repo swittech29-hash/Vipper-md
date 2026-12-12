@@ -16,7 +16,7 @@ import { attachMessageStore, getStoredMessage, clearMessageStore } from './lib/m
 import { useSupabaseAuthState } from './lib/supabaseAuth.js';
 import { followChannel } from './lib/channel.js';
 import { page as renderPage, notice, pairBody, qrBody, restoreBody, configurePortal } from './lib/portal.js';
-import { homeBody, renewBody, stkBody } from './lib/billingPages.js';
+import { homeBody, payBody, renewBody, stkBody } from './lib/billingPages.js';
 import { courtneyOn } from './lib/courtney.js';
 import { startStk, getStk } from './lib/stk.js';
 import { credsToCode, decodeCode, seedCreds } from './lib/restore.js';
@@ -673,8 +673,9 @@ app.get('/', (req, res) => {
 });
 
 // Checks shared by "Get Pair Code" and "Scan QR Code".
-// Returns the number, or null after sending an error page.
-async function checkRequest(req, res) {
+// Returns the number, or null after sending a page. A number that has not paid yet gets the
+// payment page (nextPath is where it goes after paying: /pair or /qr).
+async function checkRequest(req, res, nextPath = '/pair') {
   const ip = req.ip;
 
   if (tooManyFails(ip)) {
@@ -702,7 +703,20 @@ async function checkRequest(req, res) {
     const r = await checkPayment(number, req.body.code, { trial: !!req.body.trial });
     if (!r.ok) {
       if (r.fail) recordFail(ip);
-      res.status(402).send(page(notice(esc(r.message))));
+      res
+        .status(r.first ? 200 : 402)
+        .send(
+          page(
+            payBody({
+              number,
+              next: nextPath,
+              key: PAIR_KEY,
+              payUrl: PAY_URL,
+              stkOn: courtneyOn(),
+              message: r.first ? '' : `❌ ${esc(r.message)}`,
+            })
+          )
+        );
       return null;
     }
   }
@@ -749,7 +763,7 @@ async function beginLink(res, number, viaQr) {
 }
 
 app.post('/pair', express.urlencoded({ extended: false }), async (req, res) => {
-  const number = await checkRequest(req, res);
+  const number = await checkRequest(req, res, '/pair');
   if (!number) return;
 
   pairBusy = true;
@@ -772,7 +786,7 @@ app.post('/pair', express.urlencoded({ extended: false }), async (req, res) => {
 });
 
 app.post('/qr', express.urlencoded({ extended: false }), async (req, res) => {
-  const number = await checkRequest(req, res);
+  const number = await checkRequest(req, res, '/qr');
   if (!number) return;
 
   pairBusy = true;
@@ -857,6 +871,8 @@ app.post('/stk', express.urlencoded({ extended: false }), async (req, res) => {
         price: e.pkg.price,
         number,
         renew: !!req.body?.renew,
+        next: ['/pair', '/qr'].includes(req.body?.next) ? req.body.next : '',
+        key: PAIR_KEY,
       })
     )
   );
