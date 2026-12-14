@@ -17,8 +17,6 @@ import { useSupabaseAuthState } from './lib/supabaseAuth.js';
 import { followChannel } from './lib/channel.js';
 import { page as renderPage, notice, pairBody, qrBody, restoreBody, configurePortal } from './lib/portal.js';
 import { homeBody, payBody, renewBody, stkBody } from './lib/billingPages.js';
-import { courtneyOn } from './lib/courtney.js';
-import { startStk, getStk } from './lib/stk.js';
 import { credsToCode, decodeCode, seedCreds } from './lib/restore.js';
 import { loginPage, dashboardPage } from './lib/admin.js';
 import { protectSocket, commandGate } from './lib/antiban.js';
