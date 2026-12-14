@@ -16,7 +16,7 @@ import { attachMessageStore, getStoredMessage, clearMessageStore } from './lib/m
 import { useSupabaseAuthState } from './lib/supabaseAuth.js';
 import { followChannel } from './lib/channel.js';
 import { page as renderPage, notice, pairBody, qrBody, restoreBody, configurePortal } from './lib/portal.js';
-import { homeBody, payBody, renewBody, stkBody } from './lib/billingPages.js';
+import { homeBody, payBody, renewBody } from './lib/billingPages.js';
 import { credsToCode, decodeCode, seedCreds } from './lib/restore.js';
 import { loginPage, dashboardPage } from './lib/admin.js';
 import { protectSocket, commandGate } from './lib/antiban.js';
@@ -666,7 +666,7 @@ app.get('/', (req, res) => {
   const online = [...sessions.values()].filter((s) => s.isOnline).length;
   const number = String(req.query.number || '').replace(/\D/g, '');
   res.send(
-    page(homeBody({ online, total, pairKey: PAIR_KEY, payUrl: paymentsOn() ? PAY_URL : '', stkOn: paymentsOn() && courtneyOn(), number }))
+    page(homeBody({ online, total, pairKey: PAIR_KEY, payUrl: paymentsOn() ? PAY_URL : '', number }))
   );
 });
 
@@ -710,7 +710,6 @@ async function checkRequest(req, res, nextPath = '/pair') {
               next: nextPath,
               key: PAIR_KEY,
               payUrl: PAY_URL,
-              stkOn: courtneyOn(),
               message: r.first ? '' : `❌ ${esc(r.message)}`,
             })
           )
@@ -808,7 +807,7 @@ app.post('/qr', express.urlencoded({ extended: false }), async (req, res) => {
 // so a valid payment code is enough to switch it back on.
 app.get('/renew', (req, res) => {
   const number = String(req.query.number || '').replace(/\D/g, '');
-  res.send(page(renewBody({ number, payUrl: paymentsOn() ? PAY_URL : '', stkOn: paymentsOn() && courtneyOn() })));
+  res.send(page(renewBody({ number, payUrl: paymentsOn() ? PAY_URL : '' })));
 });
 
 app.post('/renew', express.urlencoded({ extended: false }), async (req, res) => {
@@ -820,7 +819,7 @@ app.post('/renew', express.urlencoded({ extended: false }), async (req, res) => 
 
   const number = String(req.body?.number || '').replace(/\D/g, '');
   const again = (message, status = 400) =>
-    res.status(status).send(page(renewBody({ number, payUrl: PAY_URL, stkOn: courtneyOn(), message: `❌ ${esc(message)}` })));
+    res.status(status).send(page(renewBody({ number, payUrl: PAY_URL, message: `❌ ${esc(message)}` })));
 
   if (!number) return again('Enter your number with country code.');
   if (isFreeNumber(number)) return again('That number does not need a plan.');
@@ -843,42 +842,6 @@ app.post('/renew', express.urlencoded({ extended: false }), async (req, res) => 
       )
     )
   );
-});
-
-// ---------- Pay with an M-Pesa prompt (Courtney Tech) ----------
-// Sends the prompt, then the server watches the payment and adds the plan by itself.
-app.post('/stk', express.urlencoded({ extended: false }), async (req, res) => {
-  if (!paymentsOn() || !courtneyOn()) {
-    return res.status(400).send(page(notice('That payment option is not available right now.')));
-  }
-  const number = String(req.body?.number || '').replace(/\D/g, '');
-  if (!number) return res.status(400).send(page(notice('Enter your number with country code.')));
-  if (isFreeNumber(number)) return res.send(page(notice('That number does not need a plan.')));
-
-  const r = await startStk({ number, pkgKey: req.body?.package, phone: req.body?.mpesa, ip: req.ip });
-  if (!r.ok) return res.status(400).send(page(notice(esc(r.message))));
-
-  const e = r.entry;
-  res.send(
-    page(
-      stkBody({
-        id: e.id,
-        token: e.token,
-        phone: e.phone,
-        pkgName: e.pkg.name,
-        price: e.pkg.price,
-        number,
-        renew: !!req.body?.renew,
-        next: ['/pair', '/qr'].includes(req.body?.next) ? req.body.next : '',
-        key: PAIR_KEY,
-      })
-    )
-  );
-});
-
-app.get('/stk/status', (req, res) => {
-  res.set('Cache-Control', 'no-store');
-  res.json(getStk(String(req.query.id || ''), String(req.query.t || '')));
 });
 
 // Restores a number from a long session code (VPR1~...). No pairing needed.
